@@ -6,6 +6,7 @@ from typing import Optional, List
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, func
+from app.core.domain_names import normalize_request_domain
 from app.models.request import Request
 from app.schemas.request import RequestCreate, RequestUpdate
 
@@ -111,7 +112,7 @@ class RequestService:
             type=data.type,
             requester_id=requester_id,
             requester_name=requester_name,
-            domain_name=data.domain_name,
+            domain_name=normalize_request_domain(data.domain_name),
             request_data=data.request_data,
             selected_registrar_code=data.selected_registrar_code,
             selected_reg_account_id=data.selected_reg_account_id,

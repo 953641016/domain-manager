@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Config
 from app.core.database import SessionLocal
+from app.core.domain_names import normalize_request_domain
 from app.models.request import Request
 from app.models.domain import Domain
 from app.models.user import User
@@ -95,6 +96,8 @@ class ExecutionService:
     # ==================== DNS 解析执行 ====================
 
     def _execute_dns(self, request: Request) -> Dict[str, Any]:
+        # 兼容已保存的 www 主域名；查询 Zone、记录拼接和结果回写使用同一个名称。
+        request.domain_name = normalize_request_domain(request.domain_name)
         account = (
             self.domain_service.get_dns_account_decrypted(request.selected_dns_account_id)
             if request.selected_dns_account_id else None

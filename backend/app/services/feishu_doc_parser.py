@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 import requests
 
 from app.config import Config
+from app.core.domain_names import normalize_request_domain
 from app.services.backend_dns_profile import BackendDnsProfile
 from app.services.feishu_service import FeishuService
 
@@ -73,7 +74,7 @@ class FeishuDocParser:
         title = self.get_document_title(doc_token)
         content = self.get_raw_content(doc_token)
         lines = self._normal_lines(content)
-        domain = self._extract_domain(lines, title)
+        domain = normalize_request_domain(self._extract_domain(lines, title))
         if not domain:
             raise ValueError("未能从文档中解析出主域名")
 
@@ -122,7 +123,7 @@ class FeishuDocParser:
         title = self.get_document_title(doc_token)
         content = self.get_raw_content(doc_token)
         lines = self._normal_lines(content)
-        domain = self._extract_domain(lines, title)
+        domain = normalize_request_domain(self._extract_domain(lines, title))
         if not domain:
             raise ValueError("未能从文档中解析出主域名")
 
