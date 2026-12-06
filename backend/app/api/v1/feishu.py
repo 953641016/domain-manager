@@ -441,6 +441,7 @@ class DocButtonSubmitBody(BaseModel):
     verification_token: Optional[str] = None
     register_domain: Optional[str] = None
     gsc_verification: Optional[str] = None
+    domain_name: Optional[str] = None
 
 
 def _resolve_register_domain_override(action: str, register_domain: Optional[str]) -> Optional[str]:
@@ -455,8 +456,25 @@ def _resolve_register_domain_override(action: str, register_domain: Optional[str
     return domain
 
 
-def _requires_doc_url_for_doc_button(action: str, register_domain: Optional[str]) -> bool:
-    return _resolve_register_domain_override(action, register_domain) is None
+def _resolve_doc_button_domain(domain_name: Optional[str]) -> Optional[str]:
+    if not str(domain_name or "").strip():
+        return None
+    domain = _normalize_domain_name(domain_name)
+    if not domain:
+        raise ValueError("domain_name 格式不正确，请传入完整域名，例如 example.com")
+    return domain
+
+
+def _requires_doc_url_for_doc_button(
+    action: str, register_domain: Optional[str],
+    domain_name: Optional[str] = None, gsc_verification: Optional[str] = None,
+) -> bool:
+    domain = _resolve_doc_button_domain(domain_name)
+    if _resolve_register_domain_override(action, domain or register_domain):
+        return False
+    if action == "gsc_dns" and domain and _normalize_gsc_verification(gsc_verification):
+        return False
+    return True
 
 
 def _normalize_gsc_verification(gsc_verification: Optional[str]) -> Optional[str]:
@@ -500,6 +518,7 @@ def submit_doc_button_request(
     verification_token: Optional[str] = Query(default=None),
     register_domain: Optional[str] = Query(default=None),
     gsc_verification: Optional[str] = Query(default=None),
+    domain_name: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ):
     """飞书文档/多维表格按钮触发：读取文档内容，创建待审批申请，发送审批卡片。"""
@@ -512,15 +531,6 @@ def submit_doc_button_request(
     if body is None:
         if not action or not applicant_feishu_id:
             raise HTTPException(status_code=422, detail="缺少必要参数: action、applicant_feishu_id")
-        try:
-            doc_url_required = _requires_doc_url_for_doc_button(action, register_domain)
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
-        if doc_url_required and not doc_url:
-            raise HTTPException(
-                status_code=422,
-                detail="缺少必要参数: doc_url；domain_purchase 传 register_domain 时 doc_url 可省略",
-            )
         body = DocButtonSubmitBody(
             action=action,
             doc_url=doc_url,
@@ -530,6 +540,7 @@ def submit_doc_button_request(
             verification_token=verification_token,
             register_domain=register_domain,
             gsc_verification=gsc_verification,
+            domain_name=domain_name,
         )
 
     if Config.FEISHU_VERIFICATION_TOKEN and body.verification_token:
@@ -539,6 +550,20 @@ def submit_doc_button_request(
     action_meta = DOC_BUTTON_ACTIONS.get(body.action)
     if not action_meta:
         raise HTTPException(status_code=400, detail=f"未知 action: {body.action}")
+
+    try:
+        domain_override = _resolve_doc_button_domain(body.domain_name)
+        doc_url_required = _requires_doc_url_for_doc_button(
+            body.action, body.register_domain, body.domain_name, body.gsc_verification,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if doc_url_required and not str(body.doc_url or "").strip():
+        raise HTTPException(
+            status_code=422,
+            detail="缺少必要参数: doc_url；gsc_dns 同时传 domain_name 和 gsc_verification 时可省略；"
+                   "domain_purchase 传 domain_name 或 register_domain 时可省略",
+        )
 
     user_svc = UserService(db)
     applicant = user_svc.get_user_by_name_or_feishu_id(body.applicant_feishu_id)
@@ -552,21 +577,24 @@ def submit_doc_button_request(
         raise HTTPException(status_code=400, detail="未找到可审批的归属域名专员")
 
     try:
-        register_domain_override = _resolve_register_domain_override(body.action, body.register_domain)
+        register_domain_override = _resolve_register_domain_override(
+            body.action, domain_override or body.register_domain,
+        )
         gsc_verification_override = None
         if body.action == "gsc_dns":
             gsc_verification_override = _normalize_gsc_verification(body.gsc_verification)
-        if register_domain_override:
+        if register_domain_override or (domain_override and gsc_verification_override):
             from app.services.feishu_doc_parser import ParsedDocRequest
 
             parsed = ParsedDocRequest(
                 doc_token="",
                 doc_url=body.doc_url or "",
-                title=register_domain_override,
-                domain=register_domain_override,
+                title=register_domain_override or domain_override,
+                domain=register_domain_override or domain_override,
                 action=body.action,
-                request_type="domain_register",
-                records=[],
+                request_type=action_meta["request_type"],
+                records=[_build_gsc_verification_record(gsc_verification_override)]
+                        if gsc_verification_override else [],
                 raw_sections={"domain_source": "request_param"},
             )
         else:
@@ -581,6 +609,7 @@ def submit_doc_button_request(
                     body.action,
                     body.doc_format,
                     backend_profile=resolve_backend_dns_profile(applicant),
+                    domain_override=domain_override,
                 )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -594,6 +623,9 @@ def submit_doc_button_request(
         "doc_format": body.doc_format,
         "records": parsed.records,
     }
+    if domain_override:
+        request_data["domain_name"] = domain_override
+        request_data["domain_source"] = "request_param"
     if parsed.request_type == "domain_register":
         request_data["domain"] = parsed.domain
         if register_domain_override:

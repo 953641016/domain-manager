@@ -278,13 +278,14 @@ POST https://d.fwxg.com/dm/api/feishu/doc-button/submit?action=domain_purchase&d
 }
 ```
 
-- `doc_url` 条件必填：DNS 解析类按钮必填；域名购买按钮如果传了 `register_domain`，可不传 `doc_url`，后端不会解析文档 token。
+- `doc_url` 条件必填：`gsc_dns` 同时传入有效的 `domain_name` 和 `gsc_verification` 时可省略，后端不读取文档；域名购买传 `domain_name` 或 `register_domain` 时也可省略。其他情况仍需文档。
+- `domain_name` 可选：优先使用接口传入的主域名；不传或为空时回退原流程。购买时优先级为 `domain_name` > `register_domain` > 文档域名。兼容 `www.` 前缀、大小写和末尾点；非空但格式无效返回 HTTP 400，不静默回退。文档记录解析也使用该域名。
 - `action` 必填：决定解析文档中的哪一段。
 - `doc_format` 默认 `standard_v1`：兼容当前两类文档格式。
 - `applicant_feishu_id` 必填：可传飞书 `open_id` / `user_id`，也可传公司内唯一姓名；后端优先按姓名精确匹配，匹配不到再按飞书 ID 匹配。
 - `source` 可选：默认 `feishu_doc_button`，建议多维表格按钮传 `feishu_bitable_button`，方便审计来源。
 - `register_domain` 可选：仅 `domain_purchase` 使用。传入后默认注册该域名，不再从飞书文档正文解析域名；为空时保持原流程，从文档中解析域名。DNS 解析类按钮不需要、也不会使用该参数。
-- `gsc_verification` 可选：仅 `gsc_dns` 使用。传入 `google-site-verification=...` 时，GSC TXT 记录值直接使用该参数；为空或不传时保持原流程，从飞书文档中解析 GSC 认证值。主域名仍从 `doc_url` 对应文档解析，因此 `doc_url` 仍必填。
+- `gsc_verification` 可选：仅 `gsc_dns` 使用。传入 `google-site-verification=...` 时，GSC TXT 记录值直接使用该参数；为空或不传时从飞书文档中解析 GSC 认证值。未传 `domain_name` 时仍需从文档读取主域名。域名和验证值都已传入时，即使附带 `doc_url`，也只保存来源链接，不读取文档。
 - 后端接口服务域名按申请人匹配后台 profile。默认生成 `svc.example.com`，解析目标由 `BACKEND_DNS_DEFAULT_TARGET` 提供，当前默认值为 `54.89.199.228`；申请人信息命中“济南”时生成 `art.example.com`，解析到 `20.9.240.31`。
 
 ### 请求字段说明
@@ -292,7 +293,8 @@ POST https://d.fwxg.com/dm/api/feishu/doc-button/submit?action=domain_purchase&d
 | 字段 | 类型 | 必填 | 示例 | 说明 |
 |------|------|------|------|------|
 | `action` | string | 是 | `all_dns_except_gsc` | 本次申请动作，取值见“按钮行为”表 |
-| `doc_url` | string | 条件必填 | `https://z78zepeihr.feishu.cn/docx/xxxx` | 飞书文档链接；DNS 解析类按钮必填，`domain_purchase` 传 `register_domain` 时可省略 |
+| `doc_url` | string | 条件必填 | `https://z78zepeihr.feishu.cn/docx/xxxx` | GSC 同时传域名和验证值、或购买直接传域名时可省略；其他情况必填 |
+| `domain_name` | string | 否 | `example.com` | 优先使用此主域名；空值回退原逻辑，非空无效值报错 |
 | `doc_format` | string | 否 | `standard_v1` | 文档格式标识，当前统一传 `standard_v1` |
 | `applicant_feishu_id` | string | 是 | `张立坤` | 点击按钮的申请人；支持飞书 `open_id`、`user_id` 或公司内唯一姓名 |
 | `source` | string | 否 | `feishu_bitable_button` | 请求来源标记，用于审计和排查 |
@@ -332,18 +334,19 @@ POST https://d.fwxg.com/dm/api/feishu/doc-button/submit?action=domain_purchase&d
 
 单项解析按钮只需要替换 `action`，例如 `clerk_dns`、`backend_dns`、`vercel_dns`、`cf_dns`、`gsc_dns`。
 
-GSC 认证解析按钮如果多维表格里已有认证值，可直接传 `gsc_verification`：
+GSC 认证解析按钮如果多维表格里已有域名和认证值，可直接传入，无需文档：
 
 ```json
 {
   "action": "gsc_dns",
-  "doc_url": "{{文档链接}}",
-  "doc_format": "standard_v1",
+  "domain_name": "{{域名}}",
   "applicant_feishu_id": "{{当前用户姓名}}",
   "source": "feishu_bitable_button",
   "gsc_verification": "{{GSC认证值}}"
 }
 ```
+
+`gsc_verification` 应填写完整的 `google-site-verification=...`。JSON 请求体和 URL Query 均支持 `domain_name`；不要将同一请求的参数拆散在两处，提供 JSON 时以 JSON 为准。缺少文档且直接参数未齐全时返回 HTTP 422，并说明需补充哪些参数。仍按现有鉴权要求传递 `verification_token`，创建待审批申请后再由专员批准执行。
 
 ### 成功响应
 

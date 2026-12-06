@@ -64,6 +64,7 @@ class FeishuDocParser:
         action: str,
         doc_format: str = "standard_v1",
         backend_profile: Optional[BackendDnsProfile] = None,
+        domain_override: Optional[str] = None,
     ) -> ParsedDocRequest:
         if action not in ACTION_LABELS:
             raise ValueError(f"未知 action: {action}")
@@ -74,7 +75,7 @@ class FeishuDocParser:
         title = self.get_document_title(doc_token)
         content = self.get_raw_content(doc_token)
         lines = self._normal_lines(content)
-        domain = normalize_request_domain(self._extract_domain(lines, title))
+        domain = normalize_request_domain(domain_override or self._extract_domain(lines, title))
         if not domain:
             raise ValueError("未能从文档中解析出主域名")
 
